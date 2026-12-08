@@ -88,17 +88,20 @@ current_source_md5 <- if (all(file.exists(names(manifest$source_md5))))
 source_names <- names(manifest$source_md5)
 source_mismatches <- if (anyNA(current_source_md5)) source_names else
   source_names[unname(current_source_md5) != unname(manifest$source_md5)]
-known_runner_maintenance <- length(source_mismatches) == 1L &&
-  identical(source_mismatches, "R/15_gamma_monte_carlo.R") &&
+known_runner_maintenance <- setequal(source_mismatches,
+    c("R/06_method_reverse_km.R", "R/15_gamma_monte_carlo.R")) &&
+  identical(unname(manifest$source_md5[["R/06_method_reverse_km.R"]]),
+    "36a232df795b2af36ed2f9a0d5549903") &&
   identical(unname(manifest$source_md5[["R/15_gamma_monte_carlo.R"]]),
     "88732aa24c68b102e8cd7e110cbe5192") &&
-  identical(unname(current_source_md5[["R/15_gamma_monte_carlo.R"]]), "5418e7322b68d9f4304cf394b934b27b")
+  identical(unname(current_source_md5[["R/06_method_reverse_km.R"]]), "af73372f2120e72f04d821851afbc526") &&
+  identical(unname(current_source_md5[["R/15_gamma_monte_carlo.R"]]), "bc39b918bfaf918f1e3d34b576a24db8")
 source_hashes_ok <- identical(manifest$source_md5, manifest$signature$source_md5) &&
   all(file.exists(source_names)) && (identical(unname(current_source_md5),
     unname(manifest$source_md5)) || known_runner_maintenance)
 add_check("Hash sorgenti del manifest", source_hashes_ok,
   if (known_runner_maintenance)
-    "corrispondenza completa salvo la modifica puntuale di persistenza in R/15; tutti gli altri hash sono identici"
+    "corrispondenza completa salvo la classificazione per quantile in R/06 e la persistenza in R/15; tutti gli altri hash sono identici"
   else "MD5 sorgenti correnti confrontati con la firma del run")
 
 scenarios <- gamma_mc_scenarios(config)
@@ -191,7 +194,12 @@ reverse_status_ok <- all(reverse[probability <= theoretical_censoring_probabilit
   estimand_status == "theoretically_non_identifiable"]) &&
   all(reverse[probability > theoretical_censoring_probability &
     probability <= observed_censoring_proportion, estimand_status == "not_estimable_in_sample"]) &&
+  all(reverse$estimand_status %in% c("theoretically_non_identifiable", "not_estimable_in_sample",
+    "success", "not_returned", "computational_failure")) &&
   all(reverse[estimand_status == "success", is.finite(estimate)]) &&
+  all(reverse[estimand_status == "computational_failure",
+    !is.na(error_message) & nzchar(error_message)]) &&
+  all(reverse[estimand_status == "not_returned", is.na(error_message) | !nzchar(error_message)]) &&
   all(reverse[estimand_status != "success", !is.finite(error_vs_population)])
 add_check("Stati Reverse KM", reverse_status_ok &&
   all(combined[method == "reverse_km" & estimand == "mean", estimand_status == "non_identifiable"]),

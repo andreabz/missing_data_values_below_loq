@@ -6,6 +6,58 @@ for (file in c("R/00_config.R", "R/01_generate_sample.R", "R/02_method_results.R
                "R/06_method_reverse_km.R", "R/07_inference.R", "R/08_single_replication.R",
                "R/09_evaluation.R", "R/12_primary_monte_carlo.R", "R/15_gamma_monte_carlo.R"))
   source(file)
+source("R/17_analyze_gamma_monte_carlo.R")
+
+quantile_state <- reverse_km_quantile_status(
+  probs = c(.05, .20, .30, .50), estimates = c(q0.05 = NA, q0.2 = 2, q0.3 = NA, q0.5 = NA),
+  p_cen = .10, quantile_errors = c(q0.3 = "synthetic quantile error"))
+stopifnot(identical(unname(quantile_state), c("not_estimable_in_sample", "success",
+  "computational_failure", "not_returned")))
+
+# Metric formulas, partial estimates, failures, and positive-denominator rules.
+metric_fixture <- data.table::data.table(
+  scenario_id = "synthetic", sample_size = 30L, loq_name = "test", loq = 1,
+  theoretical_censoring_probability = .2, replicate_id = 1:4,
+  method = "substitute_zero", estimand = "mean", probability = NA_real_,
+  estimate = c(2, 4, NA_real_, 10), sample_truth = c(1, 2, 2, 5),
+  population_target = c(1, 2, 2, 4), estimand_status = c("success", "partial", "success", "success"),
+  estimate_status = c("success", "partial", "success", "failed"),
+  method_eval_status = c("success", "partial", "success", "failed"),
+  error_message = NA_character_, warnings = c(NA_character_, NA_character_, NA_character_, "test warning"),
+  error_vs_sample_truth = c(1, 2, NA_real_, 5), error_vs_population = c(1, 2, NA_real_, 6))
+sample_metrics_fixture <- gamma_mc_metric_summary(metric_fixture, "sample_truth")
+population_metrics_fixture <- gamma_mc_metric_summary(metric_fixture, "population")
+availability_fixture <- gamma_mc_availability_summary(metric_fixture)
+stopifnot(sample_metrics_fixture$n_metric == 2L,
+  abs(sample_metrics_fixture$error_mean - 1.5) < 1e-12,
+  abs(sample_metrics_fixture$error_median - 1.5) < 1e-12,
+  abs(sample_metrics_fixture$rmse - sqrt(2.5)) < 1e-12,
+  abs(sample_metrics_fixture$error_sd - sqrt(.5)) < 1e-12,
+  sample_metrics_fixture$n_relative == 2L,
+  sample_metrics_fixture$relative_mean == 1,
+  population_metrics_fixture$error_mean == 1.5,
+  abs(population_metrics_fixture$rmse - sqrt(2.5)) < 1e-12,
+  availability_fixture$n_expected == 4L, availability_fixture$n_finite == 3L,
+  availability_fixture$n_usable == 2L, availability_fixture$n_finite_excluded == 1L,
+  availability_fixture$n_nonfinite == 1L, availability_fixture$n_warnings == 1L)
+zero_reference_fixture <- data.table::copy(metric_fixture[1L])
+zero_reference_fixture[, `:=`(replicate_id = 5L, estimate = 1, sample_truth = 0,
+  population_target = 0, error_vs_sample_truth = 1, error_vs_population = 1)]
+zero_reference_metrics <- gamma_mc_metric_summary(
+  data.table::rbindlist(list(metric_fixture, zero_reference_fixture)), "sample_truth")
+stopifnot(zero_reference_metrics$n_metric == 3L,
+  zero_reference_metrics$n_relative == 2L,
+  zero_reference_metrics$n_relative_not_calculable == 1L)
+
+reverse_status_fixture <- data.table::data.table(
+  method = rep("reverse_km", 4L), probability = c(.025, .5, .9, .975),
+  theoretical_censoring_probability = rep(.3, 4L), observed_censoring_proportion = c(.4, .55, .4, .4),
+  estimate = c(9, NA_real_, NA_real_, 5), estimand_status = c(
+    "theoretically_non_identifiable", "not_estimable_in_sample", "computational_failure", "success"),
+  estimate_status = c("partial", "partial", "partial", "partial"),
+  method_eval_status = c("partial", "partial", "partial", "partial"),
+  error_message = c(NA_character_, NA_character_, "quantile error", NA_character_))
+stopifnot(identical(gamma_mc_usable(reverse_status_fixture), c(FALSE, FALSE, FALSE, TRUE)))
 
 k <- 1 / (exp(1) - 1)
 theta <- sqrt(exp(1)) * (exp(1) - 1)
@@ -69,6 +121,24 @@ finite_nonid_rows <- gamma_mc_result_rows(finite_nonid_replication, evaluation,
 finite_nonid <- finite_nonid_rows[method == "reverse_km" & estimand == "q0.1"]
 stopifnot(is.finite(finite_nonid$estimate),
   identical(finite_nonid$estimand_status, "theoretically_non_identifiable"))
+
+quantile_failure_replication <- replication
+quantile_failure_result <- quantile_failure_replication$methods$reverse_km
+quantile_failure_result$estimates$quantiles[["q0.5"]] <- NA_real_
+quantile_failure_result$details$quantile_status[["q0.5"]] <- "computational_failure"
+quantile_failure_result$details$quantile_errors["q0.5"] <- "synthetic q0.5 failure"
+quantile_failure_result$estimate_status <- "partial"
+quantile_failure_result$error <- "q0.5: synthetic q0.5 failure"
+quantile_failure_replication$methods$reverse_km <- quantile_failure_result
+quantile_failure_evaluation <- evaluation
+quantile_failure_evaluation$methods$reverse_km$estimate_status <- "partial"
+quantile_failure_rows <- gamma_mc_result_rows(quantile_failure_replication,
+  quantile_failure_evaluation, sample_a, scenario, 1L, rep_seed, gamma_mc_config)
+quantile_failure_row <- quantile_failure_rows[method == "reverse_km" & estimand == "q0.5"]
+other_quantile_row <- quantile_failure_rows[method == "reverse_km" & estimand == "q0.9"]
+stopifnot(identical(quantile_failure_row$estimand_status, "computational_failure"),
+  identical(quantile_failure_row$error_message, "synthetic q0.5 failure"),
+  is.na(other_quantile_row$error_message), is.na(quantile_failure_row$error_vs_population))
 
 # No-censoring and all-censored boundaries must be represented without aborting.
 no_censor <- data.frame(value = seq(2, 20, length.out = 30), censored = FALSE,

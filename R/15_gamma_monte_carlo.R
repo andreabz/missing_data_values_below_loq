@@ -128,20 +128,28 @@ gamma_mc_result_rows <- function(replication, evaluation, sample, scenario,
     if (method == "reverse_km") {
       method_estimands[[1L]] <- list(estimand = "mean", probability = NA_real_,
         estimate = NA_real_, sample_truth = NA_real_, population_target = NA_real_,
-        estimand_status = "non_identifiable")
+        estimand_status = "non_identifiable", error_message = NA_character_)
       for (qname in names(result$estimates$quantiles)) {
         p <- as.numeric(sub("^q", "", qname))
         estimate <- unname(result$estimates$quantiles[[qname]])
+        quantile_status <- result$details$quantile_status[[qname]]
+        if (is.null(quantile_status) || !length(quantile_status))
+          quantile_status <- if (p <= sample$metadata$observed_censoring_proportion)
+            "not_estimable_in_sample" else if (is.finite(estimate)) "success" else "not_returned"
         status <- if (p <= scenario$theoretical_censoring_probability) {
           "theoretically_non_identifiable"
         } else if (p <= sample$metadata$observed_censoring_proportion) {
           "not_estimable_in_sample"
-        } else if (is.finite(estimate)) "success" else "not_returned"
+        } else quantile_status
+        quantile_error <- if (!is.null(names(result$details$quantile_errors)) &&
+          qname %in% names(result$details$quantile_errors))
+          result$details$quantile_errors[[qname]] else NULL
+        if (is.null(quantile_error) || !length(quantile_error)) quantile_error <- NA_character_
         method_estimands[[length(method_estimands) + 1L]] <- list(
           estimand = qname, probability = p, estimate = estimate,
           sample_truth = unname(stats::quantile(sample$truth, p, names = FALSE, type = 7)),
           population_target = unname(stats::qgamma(p, shape = config$shape, scale = config$scale)),
-          estimand_status = status)
+          estimand_status = status, error_message = quantile_error)
       }
     } else {
       for (stat in c("mean", "median", "sd", "cv")) {
@@ -152,7 +160,8 @@ gamma_mc_result_rows <- function(replication, evaluation, sample, scenario,
           sample_truth = evaluation$sample_truth[[stat]],
           population_target = config$population_parameters[[stat]],
           estimand_status = if (is.finite(estimate)) result$estimate_status else
-            if (result$estimate_status == "success") "not_returned" else result$estimate_status)
+            if (result$estimate_status == "success") "not_returned" else result$estimate_status,
+          error_message = result$error)
       }
     }
     for (row in method_estimands) {
@@ -169,15 +178,17 @@ gamma_mc_result_rows <- function(replication, evaluation, sample, scenario,
         probability = row$probability, estimate = row$estimate,
         sample_truth = row$sample_truth, population_target = row$population_target,
         estimand_status = row$estimand_status,
-        error_vs_sample_truth = gamma_mc_safe_error(row$estimate, row$sample_truth),
-        error_vs_population = gamma_mc_safe_error(row$estimate, row$population_target),
+        error_vs_sample_truth = if (method == "reverse_km" && row$estimand_status != "success") NA_real_ else
+          gamma_mc_safe_error(row$estimate, row$sample_truth),
+        error_vs_population = if (method == "reverse_km" && row$estimand_status != "success") NA_real_ else
+          gamma_mc_safe_error(row$estimate, row$population_target),
         estimate_status = result$estimate_status, method_eval_status = method_eval$estimate_status,
         inference_enabled = FALSE, inference_status = result$inference$status,
         interval_lower = NA_real_, interval_upper = NA_real_, interval_available = NA,
         ucl95 = NA_real_, ucl_available = NA,
         estimate_source = unname(source_by_method[[method]]),
         warnings = if (length(result$warnings)) paste(result$warnings, collapse = " | ") else NA_character_,
-        error_message = result$error)
+        error_message = row$error_message)
     }
   }
   data.table::rbindlist(rows, use.names = TRUE, fill = TRUE)
