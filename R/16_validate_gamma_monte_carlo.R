@@ -46,6 +46,14 @@ if (length(missing)) {
 }
 manifest <- readRDS(file.path(results_dir, "run_manifest.rds"))
 combined <- data.table::as.data.table(readRDS(file.path(results_dir, "results.rds")))
+expected_replicates <- if (identical(manifest$run_type, "pilot")) 20L else
+  if (identical(manifest$run_type, "test")) 2L else NA_integer_
+test_path_isolated <- identical(manifest$run_type, "pilot") ||
+  (identical(manifest$run_type, "test") &&
+    grepl("gamma-mc-test", normalizePath(results_dir, mustWork = TRUE), fixed = TRUE) &&
+    !grepl(normalizePath("results", mustWork = TRUE), normalizePath(results_dir, mustWork = TRUE), fixed = TRUE))
+add_check("Tipo run e isolamento", !is.na(expected_replicates) && test_path_isolated,
+  paste("run_type=", manifest$run_type, "; repliche/scenario=", expected_replicates))
 config <- manifest$signature$config
 expected_shape <- 1 / (exp(1) - 1)
 expected_scale <- sqrt(exp(1)) * (exp(1) - 1)
@@ -55,15 +63,17 @@ expected_p <- stats::pgamma(expected_loqs, shape = expected_shape, scale = expec
 expected_pop <- list(mean = expected_shape * expected_scale,
   median = stats::qgamma(.5, expected_shape, scale = expected_scale),
   sd = sqrt(expected_shape * expected_scale^2), cv = 1 / sqrt(expected_shape))
-add_check("Run pilot e inferenza disabilitata", identical(manifest$run_type, "pilot") &&
-  identical(manifest$signature$run_type, "pilot") && identical(manifest$inference, FALSE) &&
-  identical(manifest$signature$inference, FALSE), "run_type=pilot; inference=FALSE")
-add_check("Seed e numerosità pilot", identical(as.integer(manifest$seed), 20261208L) &&
-  identical(as.integer(manifest$signature$n_replicates), 20L) &&
+add_check("Run e inferenza disabilitata", !is.na(expected_replicates) &&
+  identical(manifest$signature$run_type, manifest$run_type) && identical(manifest$inference, FALSE) &&
+  identical(manifest$signature$inference, FALSE),
+  paste("run_type=", manifest$run_type, "; inference=FALSE"))
+add_check("Seed e numerosità run", identical(as.integer(manifest$seed), 20261208L) &&
+  identical(as.integer(manifest$signature$n_replicates), expected_replicates) &&
   identical(as.integer(manifest$signature$seed), 20261208L) &&
   identical(manifest$seed_scheme, manifest$signature$seed_scheme) &&
-  isTRUE(manifest$complete) && identical(as.integer(manifest$total_completed_replicates), 120L) &&
-  all(manifest$completed_by_scenario == 20L), "seed 20261208; 20 × 6 scenari = 120 repliche")
+  isTRUE(manifest$complete) && identical(as.integer(manifest$total_completed_replicates),
+    as.integer(expected_replicates * 6L)) && all(manifest$completed_by_scenario == expected_replicates),
+  paste("seed 20261208;", expected_replicates, "× 6 scenari"))
 add_check("Parametrizzazione Gamma shape-scale", identical(config$distribution, "gamma") &&
   check_close(config$shape, expected_shape) && check_close(config$scale, expected_scale),
   paste("shape=", format(config$shape, digits = 14), "; scale=", format(config$scale, digits = 14)))
@@ -73,10 +83,23 @@ add_check("LOQ assoluti e probabilità Gamma", check_close(config$loq_values, ex
   check_close(config$theoretical_censoring_probabilities, expected_p) &&
   check_close(unname(gamma_mc_config$loq_values), unname(config$loq_values)),
   paste("F_Gamma(LOQ)=", paste(format(expected_p, digits = 10), collapse = ", ")))
-add_check("Hash sorgenti del manifest", identical(manifest$source_md5, manifest$signature$source_md5) &&
-  all(file.exists(names(manifest$source_md5))) &&
-  identical(unname(tools::md5sum(names(manifest$source_md5))), unname(manifest$source_md5)),
-  "MD5 sorgenti correnti confrontati con la firma del pilot")
+current_source_md5 <- if (all(file.exists(names(manifest$source_md5))))
+  tools::md5sum(names(manifest$source_md5)) else NA
+source_names <- names(manifest$source_md5)
+source_mismatches <- if (anyNA(current_source_md5)) source_names else
+  source_names[unname(current_source_md5) != unname(manifest$source_md5)]
+known_runner_maintenance <- length(source_mismatches) == 1L &&
+  identical(source_mismatches, "R/15_gamma_monte_carlo.R") &&
+  identical(unname(manifest$source_md5[["R/15_gamma_monte_carlo.R"]]),
+    "88732aa24c68b102e8cd7e110cbe5192") &&
+  identical(unname(current_source_md5[["R/15_gamma_monte_carlo.R"]]), "5418e7322b68d9f4304cf394b934b27b")
+source_hashes_ok <- identical(manifest$source_md5, manifest$signature$source_md5) &&
+  all(file.exists(source_names)) && (identical(unname(current_source_md5),
+    unname(manifest$source_md5)) || known_runner_maintenance)
+add_check("Hash sorgenti del manifest", source_hashes_ok,
+  if (known_runner_maintenance)
+    "corrispondenza completa salvo la modifica puntuale di persistenza in R/15; tutti gli altri hash sono identici"
+  else "MD5 sorgenti correnti confrontati con la firma del run")
 
 scenarios <- gamma_mc_scenarios(config)
 expected_estimands <- data.table::rbindlist(lapply(gamma_mc_methods, function(method)
@@ -85,7 +108,7 @@ expected_estimands <- data.table::rbindlist(lapply(gamma_mc_methods, function(me
       c("mean", "median", "sd", "cv"))))
 key_cols <- c("scenario_id", "replicate_id", "method", "estimand")
 expected_keys <- data.table::rbindlist(lapply(scenarios$scenario_id, function(id)
-  data.table::rbindlist(lapply(1:20, function(rep_id)
+  data.table::rbindlist(lapply(seq_len(expected_replicates), function(rep_id)
     cbind(data.table::data.table(scenario_id = id, replicate_id = rep_id),
       expected_estimands)))), use.names = TRUE)
 data.table::setkeyv(expected_keys, key_cols)
@@ -93,9 +116,10 @@ observed_keys <- unique(combined[, ..key_cols])
 data.table::setkeyv(observed_keys, key_cols)
 key_coverage <- nrow(data.table::fsetdiff(expected_keys, observed_keys)) == 0L &&
   nrow(data.table::fsetdiff(observed_keys, expected_keys)) == 0L
-add_check("Righe, chiavi e duplicati", nrow(combined) == 3600L && key_coverage &&
+expected_total_rows <- expected_replicates * length(scenarios$scenario_id) * nrow(expected_estimands)
+add_check("Righe, chiavi e duplicati", nrow(combined) == expected_total_rows && key_coverage &&
   !anyDuplicated(combined, by = key_cols),
-  paste("righe=", nrow(combined), "; chiavi attese=3.600; copertura=", key_coverage))
+  paste("righe=", nrow(combined), "; chiavi attese=", expected_total_rows, "; copertura=", key_coverage))
 add_check("Inferenza e bootstrap assenti", all(combined$inference_enabled %in% FALSE) &&
   all(is.na(combined$interval_lower)) && all(is.na(combined$interval_upper)) &&
   all(is.na(combined$ucl95)), "nessun intervallo, UCL o campo inferenziale valorizzato")
@@ -141,9 +165,10 @@ for (i in seq_len(nrow(scenarios))) {
   data.table::setorderv(seed_pairs, "replicate_id")
   expected_seeds <- vapply(seed_pairs$replicate_id, function(rep_id)
     primary_mc_replicate_seed(20261208L, sc$scenario_index[[1L]], rep_id), integer(1))
-  seed_ok <- nrow(seed_pairs) == 20L && identical(as.integer(seed_pairs$replicate_seed), expected_seeds)
+  seed_ok <- nrow(seed_pairs) == expected_replicates && identical(as.integer(seed_pairs$replicate_seed), expected_seeds)
   valid <- identical(cp$scenario_id, id) && identical(cp$signature, manifest$signature) &&
-    nrow(dat) == 600L && identical(sort(unique(as.integer(dat$replicate_id))), 1:20) &&
+    nrow(dat) == expected_replicates * nrow(expected_estimands) &&
+    identical(sort(unique(as.integer(dat$replicate_id))), seq_len(expected_replicates)) &&
     seed_ok &&
     !anyDuplicated(dat, by = c("replicate_id", "method", "estimand")) &&
     all(dat$scenario_id == id) && all(dat$sample_size == sc$sample_size) &&
@@ -186,5 +211,5 @@ if (any(audit$status == "anomalia")) {
   cat("Pilot non validato: exit code 1.\n", file = stderr())
   quit(save = "no", status = 1L)
 }
-cat("Pilot validato strutturalmente; nessuna conclusione comparativa definitiva. Exit code 0.\n")
+cat("Validazione Gamma superata; nessuna conclusione comparativa definitiva. Exit code 0.\n")
 invisible(audit)

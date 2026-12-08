@@ -330,9 +330,29 @@ run_gamma_monte_carlo <- function(seed = 20261208L, n_replicates = 2000L,
   manifest$complete <- complete
   manifest$total_completed_replicates <- sum(completed_by_scenario)
   manifest$updated_at_utc <- format(Sys.time(), tz = "UTC", usetz = TRUE)
+  if (complete) {
+    final_results_path <- file.path(checkpoint_dir, "results.rds")
+    primary_mc_atomic_save(results, final_results_path)
+    saved_results <- tryCatch(readRDS(final_results_path), error = function(e) e)
+    if (inherits(saved_results, "error") || !isTRUE(all.equal(
+        as.data.frame(saved_results), as.data.frame(results),
+        check.attributes = TRUE, tolerance = 0)))
+      stop("Definitive Gamma results could not be verified after saving; manifest remains incomplete")
+    partial_results_path <- file.path(checkpoint_dir, "partial_results.rds")
+    if (file.exists(partial_results_path)) {
+      removal_status <- unlink(partial_results_path)
+      if (!identical(removal_status, 0L) || file.exists(partial_results_path))
+        stop("Final Gamma results were saved, but stale partial_results.rds could not be removed; manifest remains incomplete")
+    }
+  } else {
+    partial_results_path <- file.path(checkpoint_dir, "partial_results.rds")
+    primary_mc_atomic_save(results, partial_results_path)
+    if (!file.exists(partial_results_path))
+      stop("Partial Gamma results were not saved; manifest remains incomplete")
+  }
+  # Completion is recorded only after the correct result artifact is verified
+  # and, for completed runs, any stale partial aggregate has been removed.
   primary_mc_atomic_save(manifest, manifest_path)
-  primary_mc_atomic_save(results, file.path(checkpoint_dir,
-    if (complete) "results.rds" else "partial_results.rds"))
   structure(list(results = results, manifest = manifest, complete = complete),
     class = "gamma_monte_carlo_run")
 }

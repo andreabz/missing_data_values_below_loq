@@ -93,12 +93,47 @@ local({
     config = gamma_mc_config, methods = gamma_mc_methods, checkpoint_dir = path,
     run_type = "test", checkpoint_every = 1L, max_new_replicates = 3L)
   stopifnot(!partial$complete, nrow(partial$results) == 90L,
-    partial$manifest$total_completed_replicates == 3L)
+    partial$manifest$total_completed_replicates == 3L,
+    file.exists(file.path(path, "partial_results.rds")),
+    !file.exists(file.path(path, "results.rds")))
   resumed <- run_gamma_monte_carlo(seed = 20261208L, n_replicates = 2L,
     config = gamma_mc_config, methods = gamma_mc_methods, checkpoint_dir = path,
     run_type = "test", checkpoint_every = 1L, resume = TRUE)
   stopifnot(resumed$complete, nrow(resumed$results) == 360L,
-    !anyDuplicated(resumed$results, by = c("scenario_id", "replicate_id", "method", "estimand")))
+    !anyDuplicated(resumed$results, by = c("scenario_id", "replicate_id", "method", "estimand")),
+    file.exists(file.path(path, "results.rds")),
+    isTRUE(all.equal(as.data.frame(readRDS(file.path(path, "results.rds"))),
+      as.data.frame(resumed$results), check.attributes = TRUE, tolerance = 0)),
+    !file.exists(file.path(path, "partial_results.rds")))
+  checkpoint_files <- paste0(gamma_mc_scenarios()$scenario_id, ".rds")
+  stopifnot(setequal(list.files(path, pattern = "\\.rds$"),
+      c(checkpoint_files, "results.rds", "run_manifest.rds")),
+    resumed$manifest$complete,
+    all(resumed$manifest$completed_by_scenario == 2L))
+  checkpoint_results <- vector("list", length(checkpoint_files))
+  names(checkpoint_results) <- gamma_mc_scenarios()$scenario_id
+  for (scenario_id in names(checkpoint_results)) {
+    checkpoint <- readRDS(file.path(path, paste0(scenario_id, ".rds")))
+    checkpoint_results[[scenario_id]] <- checkpoint$results
+    stopifnot(identical(checkpoint$signature, resumed$manifest$signature),
+      identical(checkpoint$scenario_id, scenario_id), nrow(checkpoint$results) == 60L,
+      identical(sort(unique(checkpoint$results$replicate_id)), 1:2))
+  }
+  checkpoint_combined <- data.table::rbindlist(checkpoint_results, use.names = TRUE, fill = TRUE)
+  data.table::setorderv(checkpoint_combined,
+    c("scenario_index", "replicate_id", "method", "estimand"))
+  combined_sorted <- data.table::copy(resumed$results)
+  data.table::setorderv(combined_sorted,
+    c("scenario_index", "replicate_id", "method", "estimand"))
+  stopifnot(isTRUE(all.equal(as.data.frame(checkpoint_combined),
+    as.data.frame(combined_sorted), check.attributes = FALSE, tolerance = 0)))
+  validator_output <- system2("Rscript",
+    c("R/16_validate_gamma_monte_carlo.R", "--results-dir", path),
+    stdout = TRUE, stderr = TRUE)
+  validator_status <- attr(validator_output, "status")
+  if (is.null(validator_status)) validator_status <- 0L
+  stopifnot(validator_status == 0L,
+    any(grepl("Validazione Gamma superata", validator_output, fixed = TRUE)))
   repeated <- run_gamma_monte_carlo(seed = 20261208L, n_replicates = 2L,
     config = gamma_mc_config, methods = gamma_mc_methods, checkpoint_dir = path,
     run_type = "test", checkpoint_every = 1L, resume = TRUE)
