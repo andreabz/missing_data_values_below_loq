@@ -204,6 +204,66 @@ local({
   if (is.null(validator_status)) validator_status <- 0L
   stopifnot(validator_status == 0L,
     any(grepl("Validazione Gamma superata", validator_output, fixed = TRUE)))
+
+  run_validator_fixture <- function(label, selector, mutate_row, expected_status) {
+    fixture_dir <- file.path(root, paste0("gamma-mc-test-validator-", label))
+    dir.create(fixture_dir)
+    fixture_files <- list.files(path, pattern = "\\.rds$", full.names = TRUE)
+    stopifnot(length(fixture_files) == 8L, all(file.copy(fixture_files, fixture_dir)))
+    combined_path <- file.path(fixture_dir, "results.rds")
+    combined_fixture <- data.table::as.data.table(readRDS(combined_path))
+    combined_index <- selector(combined_fixture)
+    stopifnot(length(combined_index) == 1L)
+    target <- combined_fixture[combined_index]
+    mutate_row(combined_fixture, combined_index)
+    saveRDS(combined_fixture, combined_path)
+
+    scenario_id <- target$scenario_id[[1L]]
+    checkpoint_path <- file.path(fixture_dir, paste0(scenario_id, ".rds"))
+    checkpoint <- readRDS(checkpoint_path)
+    checkpoint_fixture <- data.table::as.data.table(checkpoint$results)
+    checkpoint_index <- which(checkpoint_fixture$replicate_id == target$replicate_id[[1L]] &
+      checkpoint_fixture$method == target$method[[1L]] &
+      checkpoint_fixture$estimand == target$estimand[[1L]])
+    stopifnot(length(checkpoint_index) == 1L)
+    mutate_row(checkpoint_fixture, checkpoint_index)
+    checkpoint$results <- checkpoint_fixture
+    saveRDS(checkpoint, checkpoint_path)
+
+    output <- suppressWarnings(system2("Rscript",
+      c("R/16_validate_gamma_monte_carlo.R", "--results-dir", fixture_dir),
+      stdout = TRUE, stderr = TRUE))
+    status <- attr(output, "status")
+    if (is.null(status)) status <- 0L
+    stopifnot(status == expected_status,
+      if (expected_status == 0L)
+        any(grepl("Validazione Gamma superata", output, fixed = TRUE)) else
+        any(grepl("Pilot non validato", output, fixed = TRUE)))
+    if (label %in% c("success-warning", "error-with-warning"))
+      stopifnot(any(grepl("warning registrati= 1", output, fixed = TRUE)),
+        any(grepl("Warning non fatali conteggiati separatamente", output, fixed = TRUE)))
+    if (label == "error-with-warning")
+      stopifnot(any(grepl("Errori e fallimenti inattesi", output, fixed = TRUE)),
+        any(grepl("record con fallimento/messaggio di errore= 1", output, fixed = TRUE)))
+    invisible(output)
+  }
+  run_validator_fixture("finite-nonid", function(x) which(x$method == "reverse_km" &
+      x$estimand == "q0.1" & x$estimand_status == "theoretically_non_identifiable" &
+      is.finite(x$sample_truth) & is.finite(x$population_target))[1L],
+    function(x, i) x[i, `:=`(estimate = 9, error_vs_sample_truth = NA_real_,
+      error_vs_population = NA_real_)], expected_status = 0L)
+  run_validator_fixture("success-warning", function(x) which(x$method == "reverse_km" &
+      x$estimand_status == "success" & x$estimand == "q0.9" & is.finite(x$estimate) &
+      is.finite(x$sample_truth) & is.finite(x$population_target))[1L],
+    function(x, i) x[i, `:=`(error_vs_sample_truth = estimate - sample_truth,
+      error_vs_population = estimate - population_target,
+      warnings = "synthetic non-fatal warning")], expected_status = 0L)
+  run_validator_fixture("error-with-warning", function(x) which(x$method == "reverse_km" &
+      x$estimand_status == "success" & x$estimand == "q0.9" & is.finite(x$estimate))[1L],
+    function(x, i) x[i, `:=`(error_message = "synthetic quantile error",
+      error_vs_sample_truth = NA_real_, error_vs_population = NA_real_,
+      warnings = "warning accompanying a computation error")], expected_status = 1L)
+
   repeated <- run_gamma_monte_carlo(seed = 20261208L, n_replicates = 2L,
     config = gamma_mc_config, methods = gamma_mc_methods, checkpoint_dir = path,
     run_type = "test", checkpoint_every = 1L, resume = TRUE)

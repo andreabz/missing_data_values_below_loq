@@ -27,6 +27,13 @@ add_check <- function(name, ok, details) checks[[length(checks) + 1L]] <<-
 check_close <- function(x, y, tolerance = 1e-12) length(x) == length(y) &&
   all(is.finite(x) == is.finite(y)) && (!any(is.finite(x)) ||
     max(abs(x[is.finite(x)] - y[is.finite(y)])) <= tolerance)
+gamma_mc_nonempty <- function(x) !is.na(x) & nzchar(trimws(as.character(x)))
+gamma_mc_validation_same_error <- function(estimate, reference, stored,
+                                           eligible = rep(TRUE, length(estimate))) {
+  valid <- eligible & is.finite(estimate) & is.finite(reference)
+  expected <- estimate - reference
+  all(ifelse(valid, is.finite(stored) & abs(stored - expected) <= 1e-12, is.na(stored)))
+}
 
 if (!dir.exists(results_dir)) {
   cat("Directory Gamma pilot assente: ", results_dir, " (exit code 1).\n", sep = "", file = stderr())
@@ -144,12 +151,15 @@ add_check("Target Gamma nelle righe", targets_ok,
   "momenti, mediane e quantili delle righe confrontati con formule Gamma/qgamma")
 err_sample <- combined$estimate - combined$sample_truth
 err_population <- combined$estimate - combined$population_target
-finite_sample <- is.finite(combined$estimate) & is.finite(combined$sample_truth)
-finite_population <- is.finite(combined$estimate) & is.finite(combined$population_target)
-error_ok <- all(is.na(combined$error_vs_sample_truth[!finite_sample])) &&
-  all(abs(combined$error_vs_sample_truth[finite_sample] - err_sample[finite_sample]) < 1e-12) &&
-  all(is.na(combined$error_vs_population[!finite_population])) &&
-  all(abs(combined$error_vs_population[finite_population] - err_population[finite_population]) < 1e-12)
+reverse_error_eligible <- combined$method != "reverse_km" |
+  (combined$estimand_status == "success" &
+    is.finite(combined$probability) &
+    combined$probability > combined$theoretical_censoring_probability &
+    !gamma_mc_nonempty(combined$error_message))
+error_ok <- gamma_mc_validation_same_error(combined$estimate, combined$sample_truth,
+    combined$error_vs_sample_truth, eligible = reverse_error_eligible) &&
+  gamma_mc_validation_same_error(combined$estimate, combined$population_target,
+    combined$error_vs_population, eligible = reverse_error_eligible)
 add_check("Benchmark ed errori", error_ok && all(combined$inference_enabled %in% FALSE),
   "sample_truth e target Gamma distinti; entrambi gli errori ricalcolati")
 pair_check <- combined[method != "reverse_km", .(
@@ -204,12 +214,15 @@ reverse_status_ok <- all(reverse[probability <= theoretical_censoring_probabilit
 add_check("Stati Reverse KM", reverse_status_ok &&
   all(combined[method == "reverse_km" & estimand == "mean", estimand_status == "non_identifiable"]),
   "identificabilità basata su probabilità teorica Gamma; valori finiti non sovrascrivono lo status")
+warning_count <- sum(gamma_mc_nonempty(combined$warnings))
+add_check("Warning non fatali conteggiati separatamente", "warnings" %in% names(combined),
+  paste("warning registrati=", warning_count,
+    "; non determinano da soli il fallimento della validazione"))
 execution_issues <- combined[estimate_status %in% c("failed", "non_converged") |
   method_eval_status %in% c("failed", "non_converged") |
-  (!is.na(error_message) & nzchar(error_message)) |
-  (!is.na(warnings) & nzchar(warnings))]
-add_check("Errori, warning e fallimenti inattesi", nrow(execution_issues) == 0L,
-  paste("record con fallimento/messaggio/warning=", nrow(execution_issues)))
+  gamma_mc_nonempty(error_message)]
+add_check("Errori e fallimenti inattesi", nrow(execution_issues) == 0L,
+  paste("record con fallimento/messaggio di errore=", nrow(execution_issues)))
 
 audit <- data.table::rbindlist(checks, use.names = TRUE, fill = TRUE)
 cat("=== Validazione pilot Gamma ===\n")
