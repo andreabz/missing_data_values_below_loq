@@ -119,6 +119,14 @@ Non è stata applicata alcuna correzione al rapporto analitico, ai grafici, agli
 
 **Idoneo con modifiche minori.** L'analisi è internamente coerente con il disegno e le statistiche descritte sono calcolate con definizioni appropriate. Le principali riserve non indicano errori numerici individuati: riguardano chiarezza delle assunzioni ROS/MLE, interpretazione condizionale delle metriche Reverse KM e visibilità delle code nei grafici. La dipendenza dal solo scenario lognormale e la mancata disponibilità dei campioni latenti delimitano la portata delle conclusioni. Nessuna correzione proposta è stata applicata in questa revisione.
 
+## Addendum — stato successivo delle figure boxplot
+
+Questa nota documenta un aggiornamento successivo alla revisione del 22 novembre 2026 e non riscrive l'osservazione storica C3. C3 rilevava correttamente che, nella versione allora esaminata, `outline = FALSE` nascondeva i punti fuori dai baffi e raccomandava di renderli visibili.
+
+La raccomandazione è stata successivamente implementata per le 13 figure boxplot in `reports/figures/primary_monte_carlo/`: i 12 pannelli di errori dei momenti (sei scenari per due benchmark) e la figura Reverse KM a sei pannelli. I punti outlier sono visibili, è rappresentato l'intero intervallo dei dati, non sono state eliminate osservazioni e le scale non sono state trasformate. Le sei figure scatter della stessa directory sono rimaste invariate. La verifica complessiva ha controllato l'elenco dei file, il codice grafico e visivamente una figura boxplot rappresentativa.
+
+Di conseguenza, la criticità C3 relativa alla visibilità degli outlier è **superata per le figure correnti**. La raccomandazione originaria resta parte della documentazione storica della revisione.
+
 ## Verifiche di integrità e arresto
 
 La revisione non ha eseguito simulazioni, bootstrap, inferenza, aggregazioni aggiuntive o scritture ai dati primari. I sei checkpoint e il manifest conservano gli hash annotati all'avvio della revisione; per `results.rds` permane la discrepanza descritta in C5, dunque la sua invarianza rispetto al riferimento documentato non è attestabile. Non sono state eseguite operazioni Git modificative; non sono stati creati commit né effettuati push. Il solo file aggiunto in questa fase è questo rapporto; la modifica locale al seed in `protocol/experimental_protocol.md` è stata conservata.

@@ -1,12 +1,25 @@
 # Read-only data-quality audit for the completed primary Monte Carlo.
 # Run from the repository root with: Rscript R/13_validate_primary_monte_carlo.R
+# Optional isolated input: --results-dir PERCORSO
+# Exit codes: 0 = substantive checks pass (environment/provenance warnings allowed);
+#             1 = substantive data or structural integrity check fails;
+#             2 = validation cannot start/continue because a required facility is unavailable.
 
 if (!requireNamespace("data.table", quietly = TRUE)) {
-  stop("The data.table package is required for this audit.", call. = FALSE)
+  cat("ERRORE BLOCCANTE: data.table non è disponibile; validazione impossibile.\n", file = stderr())
+  quit(save = "no", status = 2L)
 }
 
+args <- commandArgs(trailingOnly = TRUE)
 results_dir <- "results/primary_monte_carlo_lognormal_seed_20261122"
-expected_commit <- "c29e92a3ea5b0116e46dbbdfb7465e60d96c88cf"
+if (length(args)) {
+  if (length(args) != 2L || args[[1L]] != "--results-dir" || !nzchar(args[[2L]])) {
+    cat("Uso: Rscript R/13_validate_primary_monte_carlo.R [--results-dir PERCORSO]\n",
+      file = stderr())
+    quit(save = "no", status = 2L)
+  }
+  results_dir <- args[[2L]]
+}
 expected_methods <- c("complete_case", "substitute_zero", "substitute_loq_half",
   "substitute_loq", "ros_log", "mle_lognormal", "reverse_km")
 moment_estimands <- c("mean", "median", "sd", "cv")
@@ -14,9 +27,9 @@ reverse_estimands <- c("mean", "q0.025", "q0.1", "q0.5", "q0.9", "q0.975")
 key_cols <- c("scenario_id", "replicate_id", "method", "estimand")
 
 checks <- list()
-add_check <- function(name, status, details) {
+add_check <- function(name, status, details, category = "Dati/struttura") {
   checks[[length(checks) + 1L]] <<- data.table::data.table(
-    check = name, status = status, details = as.character(details))
+    category = category, check = name, status = status, details = as.character(details))
 }
 check_status <- function(ok) if (isTRUE(ok)) "superato" else "anomalia"
 close_enough <- function(x, y, tolerance = 1e-12) {
@@ -25,23 +38,23 @@ close_enough <- function(x, y, tolerance = 1e-12) {
     (!any(is.finite(x)) || max(abs(x[is.finite(x)] - y[is.finite(y)])) <= tolerance)
 }
 
-if (!dir.exists(results_dir)) stop("Results directory is missing: ", results_dir, call. = FALSE)
+if (!dir.exists(results_dir)) {
+  cat("ERRORE SOSTANZIALE: directory dei risultati assente: ", results_dir, "\n", sep = "", file = stderr())
+  quit(save = "no", status = 1L)
+}
 expected_files <- c(paste0("n", rep(c(30, 100, 500), each = 2),
   "_LOQ_", rep(c(10, 40), times = 3), ".rds"), "results.rds", "run_manifest.rds")
 present_files <- list.files(results_dir, pattern = "\\.rds$", full.names = FALSE)
 add_check("Otto file RDS previsti", check_status(setequal(present_files, expected_files)),
   paste("presenti:", length(present_files), "attesi:", length(expected_files)))
 
-git_head <- tryCatch(system2("git", "rev-parse HEAD", stdout = TRUE, stderr = FALSE)[1L],
-  error = function(e) NA_character_)
-add_check("Commit di riferimento", check_status(identical(git_head, expected_commit)),
-  paste("HEAD =", git_head))
-
 file_paths <- file.path(results_dir, expected_files)
 if (!all(file.exists(file_paths))) {
   missing <- expected_files[!file.exists(file_paths)]
   add_check("Integrita file RDS", "anomalia", paste("mancanti:", paste(missing, collapse = ", ")))
-  stop("Required RDS files are missing; see checks printed below.", call. = FALSE)
+  print(data.table::rbindlist(checks, use.names = TRUE, fill = TRUE))
+  cat("ESITO: errore sostanziale di integrità; exit code 1.\n", file = stderr())
+  quit(save = "no", status = 1L)
 }
 file_info <- data.table::data.table(
   file = expected_files,
@@ -60,6 +73,36 @@ manifest <- readRDS(file.path(results_dir, "run_manifest.rds"))
 combined <- readRDS(file.path(results_dir, "results.rds"))
 if (!data.table::is.data.table(combined)) combined <- data.table::as.data.table(combined)
 config <- manifest$signature$config
+
+# The manifest records run provenance. Current HEAD is diagnostic context only.
+git_head <- tryCatch(system2("git", "rev-parse HEAD", stdout = TRUE, stderr = FALSE)[1L],
+  error = function(e) NA_character_)
+run_commit <- if (is.null(manifest$git_commit)) NA_character_ else manifest$git_commit
+commit_status <- if (length(run_commit) != 1L || is.na(run_commit) || !nzchar(run_commit))
+  "non verificabile" else if (identical(git_head, run_commit)) "coincidente" else "differente"
+add_check("Commit di origine del run", commit_status,
+  paste("manifest =", run_commit, "; HEAD corrente =", git_head), "Provenienza run")
+manifest_signature_ok <- identical(manifest$source_md5, manifest$signature$source_md5) &&
+  identical(manifest$R_version, manifest$signature$R_version) &&
+  identical(manifest$package_versions, manifest$signature$package_versions)
+add_check("Coerenza interna della firma storica", check_status(manifest_signature_ok),
+  "commit, versioni e hash sorgente del manifest confrontati con la firma", "Provenienza run")
+if (length(manifest$R_version) != 1L || is.na(manifest$R_version)) {
+  current_r_status <- "non verificabile"
+} else current_r_status <- if (identical(manifest$R_version, R.version.string)) "coincidente" else "differente"
+add_check("Versione R corrente", current_r_status,
+  paste("manifest =", manifest$R_version, "; corrente =", R.version.string), "Ambiente corrente")
+historical_packages <- manifest$package_versions
+for (pkg in names(historical_packages)) {
+  historical <- historical_packages[[pkg]]
+  current <- if (requireNamespace(pkg, quietly = TRUE)) as.character(utils::packageVersion(pkg)) else NA_character_
+  status <- if (length(historical) != 1L || is.na(historical) || !nzchar(historical))
+    "non verificabile" else if (is.na(current)) "pacchetto non disponibile" else
+      if (identical(as.character(historical), current)) "coincidente" else "differente"
+  add_check(paste("Pacchetto", pkg), status,
+    paste("manifest =", historical, "; corrente =", ifelse(is.na(current), "non disponibile", current)),
+    "Ambiente corrente")
+}
 expected_scenarios <- data.table::as.data.table(expand.grid(
   sample_size = c(30L, 100L, 500L), loq_name = c("LOQ_10", "LOQ_40"),
   KEEP.OUT.ATTRS = FALSE, stringsAsFactors = FALSE))
@@ -94,18 +137,6 @@ add_check("Completamento manifest", check_status(isTRUE(manifest$complete) &&
   identical(as.integer(manifest$total_completed_replicates), 12000L) &&
   all(manifest$completed_by_scenario[expected_scenarios$scenario_id] == 2000L)),
   paste("complete=", manifest$complete, "; totale=", manifest$total_completed_replicates))
-current_package_versions <- stats::setNames(vapply(names(manifest$package_versions), function(pkg)
-  if (requireNamespace(pkg, quietly = TRUE)) as.character(utils::packageVersion(pkg)) else NA_character_,
-  character(1)), names(manifest$package_versions))
-versions_match <- identical(manifest$R_version, R.version.string) &&
-  identical(unname(current_package_versions), unname(manifest$package_versions))
-add_check("Versioni e firma", check_status(length(manifest$R_version) == 1L &&
-  length(manifest$package_versions) >= 1L && versions_match && length(manifest$source_md5) >= 1L &&
-  identical(manifest$source_md5, manifest$signature$source_md5) &&
-  identical(manifest$R_version, manifest$signature$R_version)),
-  paste("R:", manifest$R_version, "; pacchetti:",
-    paste(names(manifest$package_versions), manifest$package_versions, collapse = ", "),
-    "; versioni correnti coincidenti:", versions_match))
 current_source_md5 <- if (all(file.exists(names(manifest$source_md5))))
   tools::md5sum(names(manifest$source_md5)) else NA
 source_hash_ok <- !anyNA(current_source_md5) && identical(unname(current_source_md5),
@@ -335,7 +366,6 @@ audit <- list(
   estimand_status = estimand_status,
   estimate_availability = availability_status,
   finite_but_nonidentified = finite_but_nonidentified,
-  finite_but_nonidentified = finite_but_nonidentified,
   reverse_km_expected_counts = data.table::data.table(
     category = names(reverse_expected), expected = as.integer(reverse_expected),
     observed = as.integer(reverse_observed)),
@@ -348,6 +378,18 @@ audit <- list(
 
 cat("\n=== Primary Monte Carlo data-quality audit ===\n")
 print(audit$checks)
+cat("\n=== Esito controlli sui dati ===\n")
+print(audit$checks[category == "Dati/struttura"])
+cat("\n=== Provenienza del run ===\n")
+print(audit$checks[category == "Provenienza run"])
+cat("\n=== Ambiente corrente ===\n")
+print(audit$checks[category == "Ambiente corrente"])
+warnings <- audit$checks[status %in% c("differente", "pacchetto non disponibile", "non verificabile")]
+cat("\n=== Avvisi ambientali/provenienza ===\n")
+if (nrow(warnings)) print(warnings) else cat("Nessun avviso.\n")
+blockers <- audit$checks[status == "anomalia"]
+cat("\n=== Errori bloccanti ===\n")
+if (nrow(blockers)) print(blockers) else cat("Nessun errore bloccante.\n")
 cat("\n=== File metadata and SHA-256 ===\n")
 print(audit$files)
 cat("\n=== Manifest ===\n")
@@ -372,6 +414,8 @@ cat("\n=== Computational failures ===\n")
 print(audit$computational_failures)
 
 if (any(summary_status$status == "anomalia")) {
-  stop("Audit completed with anomalies; inspect the check table above.", call. = FALSE)
+  cat("\nESITO: controlli sostanziali non superati; exit code 1.\n", file = stderr())
+  quit(save = "no", status = 1L)
 }
+cat("\nESITO: controlli sostanziali superati; eventuali avvisi ambientali/provenienza non invalidano i dati. Exit code 0.\n")
 invisible(audit)
