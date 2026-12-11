@@ -71,10 +71,14 @@ stopifnot(abs(k * theta - ln_mean) < 1e-12,
   abs(sqrt(k * theta^2) - 2.1611974159) < 1e-9,
   abs(1 / sqrt(k) - 1.3108324944) < 1e-9)
 
-loqs <- stats::qlnorm(c(.10, .40), meanlog = 0, sdlog = 1)
+loqs <- stats::qgamma(c(.10, .40), shape = k, scale = theta)
 gamma_p <- stats::pgamma(loqs, shape = k, scale = theta)
-stopifnot(max(abs(loqs - c(.2776062418520098, .7761984141563507))) < 1e-14,
-  max(abs(gamma_p - c(.2800589326, .4789271309))) < 1e-10,
+stopifnot(max(abs(loqs - c(.04494647161057463, .54222853886844657))) < 1e-14,
+  max(abs(gamma_p - c(.10, .40))) < 1e-14,
+  identical(gamma_mc_config$design_id, "gamma_quantile_loq_v2"),
+  identical(unname(gamma_mc_config$loq_values), unname(loqs)),
+  isTRUE(all.equal(unname(gamma_mc_config$theoretical_censoring_probabilities),
+    c(.10, .40), tolerance = 0)),
   max(abs(stats::qgamma(c(.025,.1,.5,.9,.975), k, scale = theta) -
     c(.0041137546,.0449464716,.8484507269,4.3173808128,7.7307220696))) < 1e-9)
 
@@ -212,7 +216,7 @@ local({
   definitive_spec <- gamma_mc_validate_run_spec(20261208L, NULL, gamma_mc_config,
     gamma_mc_methods, definitive_path, "definitive")
   pilot_spec <- gamma_mc_validate_run_spec(20261208L, NULL, gamma_mc_config,
-    gamma_mc_methods, "results/pilot_gamma_monte_carlo_seed_20261208", "pilot")
+    gamma_mc_methods, "results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208", "pilot")
   test_spec <- gamma_mc_validate_run_spec(20261208L, 2L, gamma_mc_config,
     gamma_mc_methods, path, "test")
   stopifnot(definitive_spec$n_replicates == 2000L,
@@ -224,12 +228,12 @@ local({
     inherits(try(gamma_mc_validate_run_spec(20261208L, 3L, gamma_mc_config,
       gamma_mc_methods, path, "test"), silent = TRUE), "try-error"),
     inherits(try(gamma_mc_validate_run_spec(20261208L, 2000L, gamma_mc_config,
-      gamma_mc_methods, "results/pilot_gamma_monte_carlo_seed_20261208", "definitive"),
+      gamma_mc_methods, "results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208", "definitive"),
       silent = TRUE), "try-error"))
 
   rejected_pilot_config <- function(config) inherits(try(
     gamma_mc_validate_run_spec(20261208L, 20L, config, gamma_mc_methods,
-      "results/pilot_gamma_monte_carlo_seed_20261208", "pilot"), silent = TRUE), "try-error")
+      "results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208", "pilot"), silent = TRUE), "try-error")
   bad_shape <- gamma_mc_config; bad_shape$shape <- bad_shape$shape + .01
   bad_shape$theoretical_censoring_probabilities <- stats::pgamma(bad_shape$loq_values,
     shape = bad_shape$shape, scale = bad_shape$scale)
@@ -246,13 +250,13 @@ local({
     rejected_pilot_config(bad_population), rejected_pilot_config(bad_loq),
     rejected_pilot_config(bad_probability),
     inherits(try(gamma_mc_validate_run_spec(7L, 20L, gamma_mc_config,
-      gamma_mc_methods, "results/pilot_gamma_monte_carlo_seed_20261208", "pilot"),
+      gamma_mc_methods, "results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208", "pilot"),
       silent = TRUE), "try-error"),
     inherits(try(gamma_mc_validate_run_spec(20261208L, 19L, gamma_mc_config,
-      gamma_mc_methods, "results/pilot_gamma_monte_carlo_seed_20261208", "pilot"),
+      gamma_mc_methods, "results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208", "pilot"),
       silent = TRUE), "try-error"),
     inherits(try(gamma_mc_validate_run_spec(20261208L, 20L, gamma_mc_config,
-      gamma_mc_methods[-1L], "results/pilot_gamma_monte_carlo_seed_20261208", "pilot"),
+      gamma_mc_methods[-1L], "results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208", "pilot"),
       silent = TRUE), "try-error"),
     abs(gamma_mc_config$shape * gamma_mc_config$scale -
       gamma_mc_population_parameters$mean) < 1e-12,
@@ -260,16 +264,28 @@ local({
       gamma_mc_population_parameters$sd^2) < 1e-12,
     abs(gamma_mc_population_parameters$sd - 2.1611974159) < 1e-9)
   bad_generator <- gamma_mc_config; bad_generator$shape <- bad_shape$shape
-  bad_generator$theoretical_censoring_probabilities <- bad_shape$theoretical_censoring_probabilities
+  bad_generator$loq_values <- c(LOQ_Gamma_q10 = stats::qgamma(.10,
+    shape = bad_generator$shape, scale = bad_generator$scale),
+    LOQ_Gamma_q40 = stats::qgamma(.40,
+      shape = bad_generator$shape, scale = bad_generator$scale))
+  bad_generator$theoretical_censoring_probabilities <- c(
+    LOQ_Gamma_q10 = .10, LOQ_Gamma_q40 = .40)
   test_config_spec <- gamma_mc_validate_run_spec(20261208L, 2L, bad_generator,
     gamma_mc_methods, path, "test")
   stopifnot(test_config_spec$run_type == "test")
 
   legacy_manifest <- readRDS("results/pilot_gamma_monte_carlo_seed_20261208/run_manifest.rds")
   legacy_results <- readRDS("results/pilot_gamma_monte_carlo_seed_20261208/results.rds")
+  legacy_config <- legacy_manifest$signature$config
   legacy_resume_error <- tryCatch(gamma_mc_assert_resumable_manifest(legacy_manifest, "pilot"),
     error = identity)
   stopifnot(gamma_mc_is_legacy_pilot_manifest(legacy_manifest),
+    is.null(legacy_config$design_id),
+    identical(unname(gamma_mc_scenarios(legacy_config)$loq[1L]),
+      unname(legacy_config$loq_values[[1L]])),
+    inherits(try(gamma_mc_validate_run_spec(20261208L, 20L, legacy_config,
+      gamma_mc_methods, "results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208",
+      "pilot"), silent = TRUE), "try-error"),
     inherits(legacy_resume_error, "error"),
     grepl("cannot be resumed", conditionMessage(legacy_resume_error), fixed = TRUE),
     identical(names(legacy_results), gamma_mc_result_columns),
@@ -397,7 +413,7 @@ local({
       guard_root
     }
     def_rel <- "results/gamma_monte_carlo_lognormal_misspecification_seed_20261208"
-    pilot_rel <- "results/pilot_gamma_monte_carlo_seed_20261208"
+    pilot_rel <- "results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208"
     guard <- make_guard_root("ordinary")
     dir.create(file.path(guard, pilot_rel))
     ordinary <- gamma_mc_validate_output_path(def_rel, "definitive", guard)

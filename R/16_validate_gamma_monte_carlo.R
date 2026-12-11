@@ -86,29 +86,35 @@ add_check("Parametrizzazione Gamma shape-scale", identical(config$distribution, 
   paste("shape=", format(config$shape, digits = 14), "; scale=", format(config$scale, digits = 14)))
 add_check("Target Gamma", check_close(unlist(config$population_parameters), unlist(expected_pop)),
   "mean, mediana, SD e CV confrontati con formule Gamma/qgamma")
-add_check("LOQ assoluti e probabilità Gamma", check_close(config$loq_values, expected_loqs) &&
-  check_close(config$theoretical_censoring_probabilities, expected_p) &&
-  check_close(unname(gamma_mc_config$loq_values), unname(config$loq_values)),
-  paste("F_Gamma(LOQ)=", paste(format(expected_p, digits = 10), collapse = ", ")))
+add_check("LOQ storici assoluti e probabilità Gamma", is.null(config$design_id) &&
+  identical(names(config$loq_values), names(expected_loqs)) &&
+  check_close(config$loq_values, expected_loqs) &&
+  check_close(config$theoretical_censoring_probabilities, expected_p),
+  paste("pilot legacy; F_Gamma(LOQ)=", paste(format(expected_p, digits = 10), collapse = ", ")))
 current_source_md5 <- if (all(file.exists(names(manifest$source_md5))))
   tools::md5sum(names(manifest$source_md5)) else NA
 source_names <- names(manifest$source_md5)
 source_mismatches <- if (anyNA(current_source_md5)) source_names else
   source_names[unname(current_source_md5) != unname(manifest$source_md5)]
 known_runner_maintenance <- setequal(source_mismatches,
-    c("R/06_method_reverse_km.R", "R/15_gamma_monte_carlo.R")) &&
+    c("R/06_method_reverse_km.R", "R/15_gamma_monte_carlo.R",
+      "simulations/run_gamma_monte_carlo.R")) &&
   identical(unname(manifest$source_md5[["R/06_method_reverse_km.R"]]),
     "36a232df795b2af36ed2f9a0d5549903") &&
   identical(unname(manifest$source_md5[["R/15_gamma_monte_carlo.R"]]),
     "88732aa24c68b102e8cd7e110cbe5192") &&
   identical(unname(current_source_md5[["R/06_method_reverse_km.R"]]), "af73372f2120e72f04d821851afbc526") &&
-  identical(unname(current_source_md5[["R/15_gamma_monte_carlo.R"]]), "bc39b918bfaf918f1e3d34b576a24db8")
+  identical(unname(current_source_md5[["R/15_gamma_monte_carlo.R"]]), "64b29084e6bfe41b30e34c8c38945dcf") &&
+  identical(unname(manifest$source_md5[["simulations/run_gamma_monte_carlo.R"]]),
+    "7a41ebefe0ddd587a01bc417e8779b78") &&
+  identical(unname(current_source_md5[["simulations/run_gamma_monte_carlo.R"]]),
+    "bb65d84530c71c068e4de1953947f3e1")
 source_hashes_ok <- identical(manifest$source_md5, manifest$signature$source_md5) &&
   all(file.exists(source_names)) && (identical(unname(current_source_md5),
     unname(manifest$source_md5)) || known_runner_maintenance)
 add_check("Hash sorgenti del manifest", source_hashes_ok,
   if (known_runner_maintenance)
-    "corrispondenza completa salvo la classificazione per quantile in R/06 e la persistenza in R/15; tutti gli altri hash sono identici"
+    "pilot assoluto legacy: R/06 e i file Gamma di configurazione/runner contengono modifiche successive; gli altri hash coincidono"
   else "MD5 sorgenti correnti confrontati con la firma del run")
 
 scenarios <- gamma_mc_scenarios(config)

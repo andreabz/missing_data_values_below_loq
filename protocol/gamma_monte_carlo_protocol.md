@@ -2,7 +2,9 @@
 
 ## Objective
 
-This experiment evaluates the seven Part 1 estimators when observations are generated from a Gamma distribution while the likelihood method continues to fit a left-censored lognormal model. It studies one specified form of model misspecification. The comparison with Part 1 retains the same absolute LOQs; therefore generating distribution and resulting censoring intensity both change. The comparison cannot isolate a pure distributional-misspecification effect.
+This experiment evaluates the seven Part 1 estimators when observations are generated from a Gamma distribution while the likelihood method continues to fit a left-censored lognormal model. It studies one specified form of model misspecification. The current design sets the LOQs at the Gamma generating distribution's 10th and 40th percentiles, so the theoretical censoring probabilities are 10% and 40%. This differs from Part 1's lognormal-quantile thresholds; cross-phase differences therefore reflect both the generating distribution and different absolute LOQs.
+
+The completed preliminary pilot is a historical experiment: it used the Part 1 absolute LOQs. Its RDS files and report are preserved unchanged, are not directly comparable with the current Gamma-quantile design, and must not be presented as results from this protocol version. New runs use the distinct design ID and run signature defined in the implementation.
 
 ## Generating distribution and population targets
 
@@ -22,16 +24,16 @@ The Gamma mean and variance match those of Lognormal(0,1): mean `k*theta = 1.648
 | 0.90 | 4.3173808128 |
 | 0.975 | 7.7307220696 |
 
-## Fixed absolute LOQs
+## Gamma-quantile LOQs
 
-Retain the Part 1 thresholds without recalibration:
+Set thresholds using the Gamma generating distribution, with shape `k` and scale `theta` above:
 
 | Name | Absolute LOQ | Gamma theoretical censoring probability |
 |---|---:|---:|
-| `LOQ_from_LN_q10` | 0.2776062418520098 | 0.2800589326 |
-| `LOQ_from_LN_q40` | 0.7761984141563507 | 0.4789271309 |
+| `LOQ_Gamma_q10` | 0.04494647161057463 | 0.10 |
+| `LOQ_Gamma_q40` | 0.54222853886844657 | 0.40 |
 
-The names identify the lognormal source quantile, not a Gamma censoring percentage. Record theoretical `pgamma(LOQ, shape=k, scale=theta)` and realized censored proportion for each replicate; never force realized proportions to the theoretical values.
+Calculate each LOQ with `stats::qgamma(p, shape = k, scale = theta)` and verify it with `stats::pgamma()`. Record theoretical and realized censored proportions for each replicate; never force realized proportions to the theoretical values.
 
 ## Monte Carlo design
 
@@ -93,6 +95,8 @@ Record convergence failures, quantile-specific computational failures, non-finit
 
 ## Authorized pilot and definitive-run gate
 
-The limited pilot is 20 replicates for each of the six scenarios (120 total), uses master seed `20261208L` and the same per-replicate seed scheme, includes all seven methods, and has inference disabled. It is saved only in `results/pilot_gamma_monte_carlo_seed_20261208/`. Pilot output is for end-to-end validation and is not evidence for definitive comparative conclusions.
+The current-design pilot is 20 replicates for each of the six scenarios (120 total), uses master seed `20261208L` and the same per-replicate seed scheme, includes all seven methods, and has inference disabled. Its separate output directory is `results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208/`. This pilot was not run as part of the stochastic-imputation implementation. Pilot output is for end-to-end validation and is not evidence for definitive comparative conclusions.
 
-The definitive output directory is reserved as `results/gamma_monte_carlo_lognormal_misspecification_seed_20261208/`. The 2,000-replicate-per-scenario run is not authorized by this protocol implementation task; it requires separate explicit user authorization after review of code, tests and pilot.
+The earlier absolute-LOQ pilot remains archived at `results/pilot_gamma_monte_carlo_seed_20261208/` with its original report and results.
+
+The definitive output directory is reserved as `results/gamma_monte_carlo_lognormal_misspecification_seed_20261208/`. The 2,000-replicate-per-scenario run is not authorized by this protocol implementation task; it requires separate explicit user authorization after review of code, tests and pilot. The historical absolute-LOQ pilot is a separate preliminary design and is not a substitute for a pilot under the current Gamma-quantile thresholds.

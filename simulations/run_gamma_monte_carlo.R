@@ -1,4 +1,4 @@
-# Authorized limited Gamma pilot only; the definitive run is not authorized.
+# Gamma-quantile design pilot only; the definitive run is not authorized.
 # Run from repository root with: Rscript simulations/run_gamma_monte_carlo.R
 if (!file.exists("R/00_config.R")) stop("Run this script from the repository root")
 
@@ -10,7 +10,7 @@ for (file in c("R/00_config.R", "R/01_generate_sample.R", "R/02_method_results.R
 
 gamma_pilot <- list(seed = 20261208L, n_replicates = 20L,
   methods = gamma_mc_methods, inference = FALSE,
-  checkpoint_dir = "results/pilot_gamma_monte_carlo_seed_20261208",
+  checkpoint_dir = "results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208",
   run_type = "pilot")
 stopifnot(identical(gamma_mc_config$distribution, "gamma"),
   abs(gamma_mc_config$shape - 1 / (exp(1) - 1)) < 1e-14,

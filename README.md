@@ -47,3 +47,13 @@ Rscript tests/manual/test_single_replication.R
 ```
 
 Do not run `validate_estimators.R`, `validate_inference_simulation.R`, or `validate_inference_stability.R` as part of the primary-run preparation; those perform simulations or bootstrap refits.
+
+## Single stochastic imputation
+
+`R/18_stochastic_imputation.R` provides `impute_left_censored_lognormal()`. It estimates lognormal parameters once with the existing left-censored MLE, unless both `meanlog` and `sdlog` are supplied, then samples each censored value from the fitted lognormal distribution conditional on `X < LOQ`. Detected values are preserved. Sampling uses log-CDF and log-quantile probabilities to handle small lower-tail probabilities; unusable fits or numerical results stop with an error before returning a completed dataset.
+
+This is single stochastic imputation: it represents variation in values compatible with censoring while treating estimated parameters as fixed. It does not propagate parameter uncertainty and is not multiple imputation. The function accepts observed data only; latent values are used only for evaluation. Functional, conditional-distribution and n=100/40%-censoring checks are in `tests/manual/test_stochastic_imputation.R`.
+
+## Current Gamma design
+
+The current Gamma protocol sets LOQs at the Gamma distribution's 10th and 40th percentiles. The earlier pilot used absolute LOQs inherited from the lognormal phase and remains a preliminary, non-comparable historical experiment. Its result files and report are preserved. See `protocol/gamma_monte_carlo_protocol.md`.

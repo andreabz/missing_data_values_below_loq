@@ -434,7 +434,9 @@ analyze_gamma_monte_carlo <- function(
     "Signed error is `estimate − reference`. The sample-truth benchmark is paired within replicate and is not population bias. Population bias is the mean signed error relative to the theoretical Gamma target. RMSE is `sqrt(mean(error^2))`; population RMSE includes sampling variability and estimator error. Relative errors are secondary, use the named reference as denominator, require finite estimates/errors and a finite positive reference, and have no epsilon cutoff, winsorization, or truncation. No relative RMSE is reported.", "",
     "A usable estimate is finite. For the first six methods, row status may be `success` or `partial` if the method is not failed/non-converged. Reverse-KM accuracy additionally requires a theoretically identifiable quantile with row status `success` and no quantile-specific error. Warnings are counted and do not alone exclude a valid estimate. Every metric reports its effective denominator.", "",
     "## Design and empirical censoring", "",
-    "The two LOQs are fixed absolute thresholds inherited from the lognormal phase. Their Gamma censoring probabilities differ from the source lognormal percentages. The comparison with Part 1 changes both generating distribution and censoring intensity; it cannot isolate misspecification alone.", "",
+    if (identical(manifest$signature$config$design_id, "gamma_quantile_loq_v2"))
+      "LOQs are the Gamma generating distribution's q0.10 and q0.40. Their absolute values therefore differ from Part 1; cross-phase differences reflect both the generating distribution and the thresholds." else
+      "This historical run uses fixed absolute LOQs inherited from the lognormal phase. It is a preliminary design and is not directly comparable with current Gamma-quantile runs.", "",
     gamma_mc_markdown_table(censor_summary, c("scenario_id", "sample_size", "loq_name", "loq",
       "theoretical_censoring_probability", "n_expected", "mean_observed", "sd_observed", "minimum", "maximum"),
       c("Scenario", "n", "LOQ", "LOQ value", "Gamma p", "Replicates", "Mean empirical p", "SD", "Min", "Max")), "",

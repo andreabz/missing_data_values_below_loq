@@ -4,6 +4,8 @@ Data: 8 dicembre 2026. Run type: pilot. Seed master: `20261208L`.
 
 Questo rapporto descrive esclusivamente il pilot di 20 repliche per scenario (120 campioni totali). Non produce confronti definitivi, ranking o conclusioni inferenziali. Inferenza e bootstrap sono disabilitati.
 
+**Nota di disegno:** questo pilot storico usa le soglie assolute della fase lognormale (`LOQ_from_LN_q10` e `LOQ_from_LN_q40`). Il protocollo Gamma corrente usa invece i quantili Gamma q0.10 e q0.40. Il pilot resta conservato come prova preliminare end-to-end, ma non è direttamente confrontabile con il disegno corrente; i risultati numerici riportati sotto non sono stati ricalcolati o modificati.
+
 ## Configurazione
 
 Generatore: Gamma shape-scale con shape `0.5819767069`, scale `2.8329677996`. La MLE resta lognormale e ROS resta log-ROS.

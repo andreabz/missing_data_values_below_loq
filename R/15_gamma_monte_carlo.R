@@ -7,12 +7,11 @@ gamma_mc_methods <- c("complete_case", "substitute_zero", "substitute_loq_half",
 gamma_mc_shape <- 1 / (exp(1) - 1)
 gamma_mc_scale <- sqrt(exp(1)) * (exp(1) - 1)
 gamma_mc_loq_values <- c(
-  LOQ_from_LN_q10 = stats::qlnorm(0.10, meanlog = 0, sdlog = 1),
-  LOQ_from_LN_q40 = stats::qlnorm(0.40, meanlog = 0, sdlog = 1)
+  LOQ_Gamma_q10 = stats::qgamma(0.10, shape = gamma_mc_shape, scale = gamma_mc_scale),
+  LOQ_Gamma_q40 = stats::qgamma(0.40, shape = gamma_mc_shape, scale = gamma_mc_scale)
 )
-gamma_mc_censoring_probabilities <- stats::pgamma(
-  gamma_mc_loq_values, shape = gamma_mc_shape, scale = gamma_mc_scale
-)
+gamma_mc_design_id <- "gamma_quantile_loq_v2"
+gamma_mc_censoring_probabilities <- c(LOQ_Gamma_q10 = 0.10, LOQ_Gamma_q40 = 0.40)
 gamma_mc_population_parameters <- list(
   mean = gamma_mc_shape * gamma_mc_scale,
   median = stats::qgamma(0.5, shape = gamma_mc_shape, scale = gamma_mc_scale),
@@ -21,6 +20,7 @@ gamma_mc_population_parameters <- list(
 )
 
 gamma_mc_config <- list(
+  design_id = gamma_mc_design_id,
   distribution = "gamma",
   shape = gamma_mc_shape,
   scale = gamma_mc_scale,
@@ -51,23 +51,41 @@ validate_gamma_mc_config <- function(config, approved_design = FALSE) {
   if (!is.numeric(config$sample_sizes) || any(!is.finite(config$sample_sizes)) ||
       !identical(as.numeric(config$sample_sizes), c(30, 100, 500)))
     stop("Gamma sample sizes must be the exact approved values 30, 100, and 500")
-  if (!identical(names(config$loq_values), c("LOQ_from_LN_q10", "LOQ_from_LN_q40")) ||
+  legacy_names <- c("LOQ_from_LN_q10", "LOQ_from_LN_q40")
+  current_names <- c("LOQ_Gamma_q10", "LOQ_Gamma_q40")
+  if (!(identical(names(config$loq_values), legacy_names) ||
+        identical(names(config$loq_values), current_names)) ||
       !is.numeric(config$loq_values) || any(!is.finite(config$loq_values)) ||
       any(config$loq_values <= 0))
-    stop("Gamma LOQs must retain the two fixed Part 1 lognormal thresholds")
-  expected_loqs <- c(LOQ_from_LN_q10 = stats::qlnorm(0.10, 0, 1),
-    LOQ_from_LN_q40 = stats::qlnorm(0.40, 0, 1))
+    stop("Gamma LOQs must be the two specified quantile thresholds")
+  if (identical(names(config$loq_values), legacy_names)) {
+    # Read-only compatibility for the completed preliminary pilot. This design
+    # is not accepted for new pilot or definitive runs.
+    if (!is.null(config$design_id)) stop("Legacy Gamma LOQs cannot carry a current design ID")
+    expected_loqs <- c(LOQ_from_LN_q10 = stats::qlnorm(0.10, 0, 1),
+      LOQ_from_LN_q40 = stats::qlnorm(0.40, 0, 1))
+    expected_p <- stats::pgamma(expected_loqs, shape = config$shape, scale = config$scale)
+  } else {
+    if (!identical(config$design_id, gamma_mc_design_id))
+      stop("Current Gamma LOQs require design_id gamma_quantile_loq_v2")
+    expected_loqs <- c(LOQ_Gamma_q10 = stats::qgamma(.10,
+      shape = config$shape, scale = config$scale),
+      LOQ_Gamma_q40 = stats::qgamma(.40,
+        shape = config$shape, scale = config$scale))
+    expected_p <- c(LOQ_Gamma_q10 = .10, LOQ_Gamma_q40 = .40)
+  }
   if (max(abs(config$loq_values - expected_loqs)) > 1e-14)
-    stop("Gamma LOQs differ from the fixed Part 1 absolute thresholds")
-  expected_p <- stats::pgamma(config$loq_values, shape = config$shape, scale = config$scale)
+    stop("Gamma LOQs differ from their configured generating-distribution quantiles")
   if (!identical(names(config$theoretical_censoring_probabilities), names(config$loq_values)) ||
       any(!is.finite(config$theoretical_censoring_probabilities)) ||
       max(abs(config$theoretical_censoring_probabilities - expected_p)) > 1e-14)
-    stop("Gamma censoring probabilities must be pgamma at the fixed absolute LOQs")
+    stop("Gamma censoring probabilities must match pgamma at the configured LOQs")
   if (length(config$n_monte_carlo) != 1L || !is.finite(config$n_monte_carlo) ||
       config$n_monte_carlo != 2000L)
     stop("The definitive Gamma design is fixed at 2,000 replicates per scenario")
   if (isTRUE(approved_design)) {
+    if (!identical(config$design_id, gamma_mc_design_id))
+      stop("New pilot and definitive runs require the current Gamma-quantile LOQ design")
     expected_shape <- 1 / (exp(1) - 1)
     expected_scale <- sqrt(exp(1)) * (exp(1) - 1)
     expected_population <- list(mean = expected_shape * expected_scale,
@@ -609,7 +627,7 @@ gamma_mc_validate_output_path <- function(checkpoint_dir, run_type, project_root
       is.na(checkpoint_dir) || !nzchar(checkpoint_dir))
     stop("checkpoint_dir must be one non-empty path")
   root <- normalizePath(project_root, winslash = "/", mustWork = TRUE)
-  pilot_rel <- "results/pilot_gamma_monte_carlo_seed_20261208"
+  pilot_rel <- "results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208"
   definitive_rel <- "results/gamma_monte_carlo_lognormal_misspecification_seed_20261208"
   expected_rel <- if (run_type == "pilot") pilot_rel else definitive_rel
   expected <- file.path(root, expected_rel)
@@ -769,7 +787,7 @@ gamma_mc_validate_run_spec <- function(seed, n_replicates, config, methods,
     if (!grepl("gamma-mc-test", normalized, fixed = TRUE) ||
         !startsWith(normalized, paste0(temp_root, "/")) ||
         startsWith(normalized, paste0(results_root, "/")) ||
-        normalized %in% c(normalizePath("results/pilot_gamma_monte_carlo_seed_20261208",
+        normalized %in% c(normalizePath("results/pilot_gamma_monte_carlo_gamma_quantile_loq_seed_20261208",
           winslash = "/", mustWork = FALSE), normalizePath(
           "results/gamma_monte_carlo_lognormal_misspecification_seed_20261208",
           winslash = "/", mustWork = FALSE)))
